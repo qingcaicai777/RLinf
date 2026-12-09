@@ -79,6 +79,7 @@ from rlinf.models.embodiment.openpi.dataconfig.robotwin_aloha_dataconfig import 
 from rlinf.models.embodiment.openpi.dataconfig.so101_dataconfig import (
     SO101JointDataConfig,
 )
+from rlinf.models.embodiment.openpi.dataconfig.maxhub_config import MaxHubDataConfig
 from rlinf.models.embodiment.openpi.dataconfig.yam_dataconfig import (
     LeRobotYamDataConfig,
 )
@@ -651,6 +652,12 @@ _CONFIGS = [
             assets=AssetsConfig(asset_id="assets/droid"),
         ),
         pytorch_weight_path="checkpoints/torch/pi05_droid_robolab",
+    ),
+    TrainConfig(
+        name="pi05_maxhub_joint",
+        model=pi0_config.Pi0Config(pi05=True, action_horizon=50, discrete_state_input=True),
+        data=MaxHubDataConfig(repo_id="maxhub", assets=AssetsConfig(asset_id="maxhub")),
+        pytorch_weight_path="checkpoints/torch/pi05_base",
     ),
     TrainConfig(
         name="pi05_yam_joint",

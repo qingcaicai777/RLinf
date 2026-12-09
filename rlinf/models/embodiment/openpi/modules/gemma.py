@@ -174,8 +174,10 @@ class RMSNorm(nn.Module):
             return normed.to(dtype), None
 
         # adaptive RMSNorm
-        target_dtype = self.ada_modulation.weight.dtype
-        modulation = self.ada_modulation(cond.to(target_dtype))  # (..., 3*dim)
+        if cond.ndim == 3 and hasattr(self, "rtc_modulation_index"):
+            modulation = cond[self.rtc_modulation_index]
+        else:
+            modulation = self.ada_modulation(cond.to(self.ada_modulation.weight.dtype))
         scale, shift, gate = torch.chunk(modulation, 3, dim=-1)
         if x.dim() == 3:
             scale = scale.unsqueeze(-2)
@@ -671,7 +673,7 @@ class Module(nn.Module):
         else:
             layer_kv_caches = (
                 list(kv_cache)
-                if isinstance(kv_cache, list | tuple)
+                if isinstance(kv_cache, (list, tuple))
                 else [kv_cache] * len(self.layers)
             )
 

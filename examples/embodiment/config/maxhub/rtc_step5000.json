@@ -1,0 +1,20 @@
+{
+  "backend": "native",
+  "source_weights_sha256": "beb0b24d347761559ddc54729ac1f34c8f12cb17903bf76fd22c70e2a0598a79",
+  "trace_vjp": false,
+  "precision": "bf16",
+  "device": "cuda:0",
+  "num_steps": 10,
+  "checkpoint": ".",
+  "norm_stats": "norm_stats.json",
+  "norm_stats_sha256": "66768d0d35e5813b6bb82d782db5bda9b23812e03635c347871ed7dae60e6c03",
+  "prefetch_step": 30,
+  "initial_delay": 3,
+  "guidance_weight": 10,
+  "native_checkpoint": ".",
+  "compile_suffix": true,
+  "batch_views": false,
+  "profile_stages": false,
+  "fast_native_rtc": true,
+  "cache_step_modulation": true
+}

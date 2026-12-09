@@ -452,7 +452,8 @@ class OpenPIApxInfAdapter:
         return noise.cpu().numpy()
 
     def predict_action_batch(
-        self, env_obs: Mapping[str, Any], *, mode: str = "eval"
+        self, env_obs: Mapping[str, Any], *, mode: str = "eval", return_model_actions: bool = False,
+        timer=None,
     ) -> tuple[torch.Tensor, dict[str, Any]]:
         """Run RLinf transforms -> ApxInf L1 -> RLinf output transforms."""
         if mode != "eval":
@@ -470,6 +471,8 @@ class OpenPIApxInfAdapter:
             if explicit_noise is None:
                 raise ValueError("noise_source=observation requires env_obs['noise']")
         sampled_noise = self._sample_noise(batch_size)
+        if timer:
+            timer.mark("input_transforms")
 
         normalized_rows = []
         timings = []
@@ -502,11 +505,16 @@ class OpenPIApxInfAdapter:
             normalized_rows.append(normalized)
             timings.append({"model_ms": model_ms})
 
+        if timer:
+            timer.mark("apx_full_chunk")
         actions = self.processor.postprocess_batch(
             np.stack(normalized_rows),
             prepared,
         )
-        return actions, {"apxinf_timing": timings}
+        info = {"apxinf_timing": timings}
+        if return_model_actions:
+            info["model_actions"] = torch.from_numpy(np.stack(normalized_rows))
+        return actions, info
 
     def close(self) -> None:
         close = getattr(self.model, "close", None)

@@ -202,7 +202,7 @@ class Pi0(model.BaseModel):
             nn.init.zeros_(self.action_time_mlp_out.bias)
 
     def embed_prefix(
-        self, obs: model.Observation
+        self, obs: model.Observation, *, batch_views: bool = False
     ) -> tuple[torch.Tensor, torch.Tensor, torch.Tensor]:
         """Embed the prefix (images + language + optional point cloud).
 
@@ -220,6 +220,12 @@ class Pi0(model.BaseModel):
         # concatenates ``list(observation.images.values())``.
         image_names = [name for name in model.IMAGE_KEYS if name in obs.images]
         image_names.extend(name for name in obs.images if name not in model.IMAGE_KEYS)
+        batched_tokens = None
+        if batch_views:
+            if self._config.short_memory:
+                raise ValueError("Batched vision expects single-frame camera inputs")
+            images = torch.cat([obs.images[name] for name in image_names], dim=0)
+            batched_tokens = self.img(images)[0].chunk(len(image_names), dim=0)
         current_only_by_camera = {}
         if self._config.short_memory:
             history_names = [
@@ -236,7 +242,7 @@ class Pi0(model.BaseModel):
                     ]
                 ).tolist()
                 current_only_by_camera = dict(zip(history_names, current_only))
-        for name in image_names:
+        for index, name in enumerate(image_names):
             image_mask = obs.image_masks[name]
             if self._config.short_memory:
                 image_tokens, _ = self.img(
@@ -246,6 +252,8 @@ class Pi0(model.BaseModel):
                     current_only=current_only_by_camera.get(name),
                 )
                 image_mask = image_mask[:, -1]
+            elif batched_tokens is not None:
+                image_tokens = batched_tokens[index]
             else:
                 image_tokens, _ = self.img(obs.images[name])
             tokens.append(image_tokens)
@@ -449,9 +457,14 @@ class Pi0(model.BaseModel):
 
         return torch.square(v_t - u_t)
 
+    def prefix_kv_only(self, tokens, positions, mask):
+        _, cache = self.llm([tokens, None], positions=positions, mask=mask, return_prefix=False)
+        return cache
+
     def build_prefix_cache(
-        self, observation: model.Observation
-    ) -> tuple[torch.Tensor, torch.Tensor, tuple]:
+        self, observation: model.Observation, *, batch_views: bool = False,
+        kv_forward=None, token_bucket: int = 0,
+    ) -> tuple[torch.Tensor | None, torch.Tensor, tuple]:
         """Embed prefix tokens and run one LLM pass to build the KV cache.
 
         The caller is responsible for preprocessing the observation (image
@@ -459,14 +472,24 @@ class Pi0(model.BaseModel):
         observation so it can be shared between the eval Euler sampler and the
         RL train-time forward where the observation has already been built.
 
+        A KV-only callable skips the unused prefix output (returned as None).
+        token_bucket bounds the cache only when every omitted token is masked.
+
         Returns:
             prefix_out:  (B, prefix_len, paligemma_width) paligemma-side hidden states.
             prefix_mask: (B, prefix_len) bool mask of valid prefix positions.
             kv_cache:    per-layer KV cache to feed into subsequent suffix passes.
         """
-        prefix_tokens, prefix_mask, prefix_ar_mask = self.embed_prefix(observation)
+        prefix_tokens, prefix_mask, prefix_ar_mask = self.embed_prefix(observation, batch_views=batch_views)
+        if 0 < token_bucket < prefix_mask.shape[1] and not prefix_mask[:, token_bucket:].any().item():
+            # Only trailing positions masked for every sample can be omitted.
+            prefix_tokens = prefix_tokens[:, :token_bucket]
+            prefix_mask = prefix_mask[:, :token_bucket]
+            prefix_ar_mask = prefix_ar_mask[:token_bucket]
         prefix_attn_mask = make_attn_mask(prefix_mask, prefix_ar_mask)
         positions = torch.cumsum(prefix_mask.int(), dim=1) - 1
+        if kv_forward is not None:
+            return None, prefix_mask, kv_forward(prefix_tokens, positions, prefix_attn_mask)
         outputs, kv_cache = self.llm(
             [prefix_tokens, None],
             positions=positions,
@@ -481,6 +504,7 @@ class Pi0(model.BaseModel):
         t_tensor: torch.Tensor,
         kv_cache: tuple,
         prefix_mask: torch.Tensor,
+        step_modulation: torch.Tensor | None = None,
     ) -> torch.Tensor:
         """One suffix forward pass (action expert) given the prefix KV cache.
 
@@ -490,6 +514,8 @@ class Pi0(model.BaseModel):
         suffix_tokens, suffix_mask, suffix_ar_mask, adarms_cond = self.embed_suffix(
             observation, x_t, t_tensor
         )
+        if step_modulation is not None:
+            adarms_cond = step_modulation
         suffix_len = suffix_tokens.shape[1]
         suffix_attn_mask = make_attn_mask(suffix_mask, suffix_ar_mask)
         prefix_to_suffix_mask = einops.repeat(prefix_mask, "b p -> b s p", s=suffix_len)
